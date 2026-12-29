@@ -1,0 +1,510 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>SmartFleet Dashboard</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <link rel="stylesheet"
+          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 30px;
+            font-family: Arial, sans-serif;
+            background: #101827;
+            color: white;
+        }
+
+        header {
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            margin-bottom: 8px;
+            color: #60a5fa;
+        }
+
+        .subtitle {
+            color: #9ca3af;
+        }
+
+        .summary {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 25px;
+            flex-wrap: wrap;
+        }
+
+        .summary-card {
+            background: #1e293b;
+            padding: 20px;
+            border-radius: 12px;
+            flex: 1;
+            min-width: 150px;
+        }
+
+        .summary-card h2 {
+            margin: 0 0 10px;
+            font-size: 15px;
+            color: #9ca3af;
+        }
+
+        .summary-card p {
+            margin: 0;
+            font-size: 28px;
+            font-weight: bold;
+        }
+
+        .vehicle-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 18px;
+        }
+
+        .vehicle-card {
+            background: #1e293b;
+            padding: 22px;
+            border-radius: 14px;
+            border: 1px solid #334155;
+        }
+
+        .vehicle-card h2 {
+            margin-top: 0;
+            color: #60a5fa;
+        }
+
+        .speed {
+            font-size: 32px;
+            font-weight: bold;
+            margin: 15px 0;
+        }
+
+        .normal {
+            color: #4ade80;
+        }
+
+        .warning {
+            color: #f87171;
+        }
+
+        .status {
+            padding: 8px 12px;
+            border-radius: 7px;
+            display: inline-block;
+            background: #334155;
+            font-size: 13px;
+        }
+
+        .footer {
+            margin-top: 30px;
+            color: #64748b;
+            text-align: center;
+        }
+
+        .alert-item {
+            background: #7f1d1d;
+            padding: 14px;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            border: 1px solid #991b1b;
+        }
+
+        .alert-time {
+            float: right;
+            color: #fecaca;
+        }
+    </style>
+</head>
+
+<body>
+
+    <header>
+        <h1>SmartFleet</h1>
+        <p class="subtitle">Real-Time Vehicle Monitoring System</p>
+    </header>
+
+    <!-- Summary -->
+    <section class="summary">
+
+        <div class="summary-card">
+            <h2>Total Vehicles</h2>
+            <p id="total">0</p>
+        </div>
+
+        <div class="summary-card">
+            <h2>Normal Vehicles</h2>
+            <p id="normal">0</p>
+        </div>
+
+        <div class="summary-card">
+            <h2>Speed Alerts</h2>
+            <p id="alertCount">0</p>
+        </div>
+
+    </section>
+
+
+<h2>Kafka Monitoring</h2>
+
+<section class="summary">
+
+    <div class="summary-card">
+        <h2>Kafka Status</h2>
+        <p id="kafkaStatus" style="font-size: 22px;">Checking...</p>
+    </div>
+
+    <div class="summary-card">
+        <h2>Consumer Groups</h2>
+        <p id="groupCount">0</p>
+    </div>
+
+    <div class="summary-card">
+        <h2>Dashboard Consumer Lag</h2>
+        <p id="dashboardLag">0</p>
+    </div>
+
+</section>
+
+    <!-- Live Map -->
+    <h2>Live Vehicle Map</h2>
+
+    <div id="map" style="
+        height: 400px;
+        width: 100%;
+        border-radius: 14px;
+        margin-bottom: 30px;
+        border: 1px solid #334155;
+    "></div>
+
+    <!-- Speed Chart -->
+    <h2>Vehicle Speed History</h2>
+
+    <div style="
+        background: #1e293b;
+        padding: 20px;
+        border-radius: 14px;
+        margin-bottom: 30px;
+        border: 1px solid #334155;
+    ">
+        <canvas id="speedChart"></canvas>
+    </div>
+
+    <!-- Alert History -->
+    <h2>Speed Alert History</h2>
+
+    <div id="alerts" style="
+        background: #1e293b;
+        padding: 20px;
+        border-radius: 14px;
+        margin-bottom: 30px;
+        border: 1px solid #334155;
+    ">
+        <p style="color: #94a3b8;">No speed alerts yet.</p>
+    </div>
+
+    <!-- Vehicle Status -->
+    <h2>Vehicle Status</h2>
+
+    <section id="vehicles" class="vehicle-grid">
+        Loading vehicles...
+    </section>
+
+    <div class="footer">
+        Powered by Apache Kafka & Python
+    </div>
+
+    <script>
+
+        // Initialize Map
+        const map = L.map('map').setView([35.700, 51.410], 13);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+
+        const vehicleMarkers = {};
+
+
+        // Initialize Speed Chart
+        const speedChart = new Chart(
+            document.getElementById('speedChart'),
+            {
+                type: 'line',
+
+                data: {
+                    labels: [],
+
+                    datasets: [
+                        {
+                            label: 'car-01',
+                            data: [],
+                            borderColor: '#60a5fa',
+                            tension: 0.3
+                        },
+                        {
+                            label: 'car-02',
+                            data: [],
+                            borderColor: '#f87171',
+                            tension: 0.3
+                        },
+                        {
+                            label: 'car-03',
+                            data: [],
+                            borderColor: '#4ade80',
+                            tension: 0.3
+                        }
+                    ]
+                },
+
+                options: {
+                    responsive: true,
+                    animation: false,
+
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+
+                            title: {
+                                display: true,
+                                text: 'Speed (km/h)',
+                                color: 'white'
+                            },
+
+                            ticks: {
+                                color: 'white'
+                            }
+                        },
+
+                        x: {
+                            ticks: {
+                                color: 'white'
+                            }
+                        }
+                    },
+
+                    plugins: {
+                        legend: {
+                            labels: {
+                                color: 'white'
+                            }
+                        }
+                    }
+                }
+            }
+        );
+
+
+async function updateKafkaMonitoring() {
+
+    try {
+        const response = await fetch('/api/kafka-stats');
+        const data = await response.json();
+
+        document.getElementById('kafkaStatus').textContent =
+            data.kafka_status;
+
+        document.getElementById('groupCount').textContent =
+            data.group_count;
+
+        document.getElementById('dashboardLag').textContent =
+            data.dashboard_lag;
+
+    } catch (error) {
+        console.error('Kafka monitoring failed:', error);
+
+        document.getElementById('kafkaStatus').textContent =
+            'Disconnected';
+    }
+}
+
+
+        // Update Dashboard
+        async function updateDashboard() {
+
+            try {
+
+                // Get Vehicles
+                const response = await fetch('/api/vehicles');
+                const vehicles = await response.json();
+
+                // Update Speed Chart
+                const timeLabel = new Date().toLocaleTimeString();
+
+                vehicles.forEach(vehicle => {
+
+                    const dataset = speedChart.data.datasets.find(
+                        item => item.label === vehicle.vehicle_id
+                    );
+
+                    if (dataset) {
+                        dataset.data.push(vehicle.speed);
+                    }
+
+                });
+
+                if (vehicles.length > 0) {
+
+                    speedChart.data.labels.push(timeLabel);
+
+                    if (speedChart.data.labels.length > 20) {
+
+                        speedChart.data.labels.shift();
+
+                        speedChart.data.datasets.forEach(dataset => {
+                            dataset.data.shift();
+                        });
+
+                    }
+
+                    speedChart.update();
+
+                }
+
+
+                // Update Alert History
+                const alertResponse = await fetch('/api/alerts');
+                const alertData = await alertResponse.json();
+
+                const alertsContainer = document.getElementById('alerts');
+
+                if (alertData.length === 0) {
+
+                    alertsContainer.innerHTML =
+                        '<p style="color: #94a3b8;">No speed alerts yet.</p>';
+
+                } else {
+
+                    alertsContainer.innerHTML = alertData.map(alert => `
+
+                        <div class="alert-item">
+
+                            <strong>⚠ ${alert.vehicle_id}</strong>
+
+                            <span> - ${alert.speed} km/h</span>
+
+                            <span class="alert-time">${alert.time}</span>
+
+                        </div>
+
+                    `).join('');
+
+                }
+
+
+                // Update Vehicle Cards
+                let normalCount = 0;
+                let alertCount = 0;
+
+                const container = document.getElementById('vehicles');
+
+                container.innerHTML = '';
+
+                vehicles.forEach(vehicle => {
+
+                    // Update Map Markers
+                    if (!vehicleMarkers[vehicle.vehicle_id]) {
+
+                        vehicleMarkers[vehicle.vehicle_id] = L.marker([
+                            vehicle.latitude,
+                            vehicle.longitude
+                        ]).addTo(map);
+
+                        vehicleMarkers[vehicle.vehicle_id]
+                            .bindPopup(vehicle.vehicle_id);
+
+                    } else {
+
+                        vehicleMarkers[vehicle.vehicle_id].setLatLng([
+                            vehicle.latitude,
+                            vehicle.longitude
+                        ]);
+
+                    }
+
+
+                    // Check Speed
+                    const isWarning = vehicle.speed > 80;
+
+                    if (isWarning) {
+                        alertCount++;
+                    } else {
+                        normalCount++;
+                    }
+
+
+                    // Create Vehicle Card
+                    const card = document.createElement('div');
+
+                    card.className = 'vehicle-card';
+
+                    card.innerHTML = `
+
+                        <h2>${vehicle.vehicle_id}</h2>
+
+                        <div class="speed ${isWarning ? 'warning' : 'normal'}">
+                            ${vehicle.speed} km/h
+                        </div>
+
+                        <p>Latitude: ${vehicle.latitude}</p>
+
+                        <p>Longitude: ${vehicle.longitude}</p>
+
+                        <span class="status ${isWarning ? 'warning' : 'normal'}">
+                            ${isWarning ? 'OVERSPEED ALERT' : 'NORMAL'}
+                        </span>
+
+                    `;
+
+                    container.appendChild(card);
+
+                });
+
+
+                // Update Summary Cards
+                document.getElementById('total').textContent =
+                    vehicles.length;
+
+                document.getElementById('normal').textContent =
+                    normalCount;
+
+                document.getElementById('alertCount').textContent =
+                    alertCount;
+
+
+                if (vehicles.length === 0) {
+                    container.textContent = 'Waiting for vehicle data...';
+                }
+
+            } catch (error) {
+
+                console.error('Dashboard update failed:', error);
+
+            }
+
+        }
+
+
+        // Start Dashboard
+        updateDashboard();
+
+        setInterval(updateDashboard, 1000);
+updateKafkaMonitoring();
+
+setInterval(updateKafkaMonitoring, 5000);
+
+    </script>
+
+</body>
+</html>
